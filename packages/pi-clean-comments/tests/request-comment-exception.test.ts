@@ -2,7 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EditOperations, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type {
+  EditOperations,
+  ExtensionContext,
+  ExtensionUIContext,
+} from '@earendil-works/pi-coding-agent';
 
 import {
   createRequestCommentExceptionTool,
@@ -241,5 +245,127 @@ describe('request_comment_exception', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('runs sequentially so only one request is on screen at a time', () => {
+    const tool = createRequestCommentExceptionTool();
+
+    expect(tool.executionMode).toBe('sequential');
+  });
+});
+
+type DialogFactory = Parameters<ExtensionUIContext['custom']>[0];
+
+function buildTuiCtx(): {
+  ctx: ExtensionContext;
+  custom: ReturnType<typeof vi.fn>;
+  select: ReturnType<typeof vi.fn>;
+  input: ReturnType<typeof vi.fn>;
+} {
+  const custom = vi.fn();
+  const select = vi.fn();
+  const input = vi.fn();
+  const ctx = {
+    cwd: '/project',
+    hasUI: true,
+    mode: 'tui',
+    ui: { custom, select, input, confirm: vi.fn(), notify: vi.fn() },
+  } as unknown as ExtensionContext;
+  return { ctx, custom, select, input };
+}
+
+const SIMPLE_REQUEST = {
+  path: 'foo.ts',
+  edits: [{ oldText: '// old', newText: '// new' }],
+  reason: 'Needed.',
+};
+
+describe('request_comment_exception in the TUI', () => {
+  it('reviews through a custom component instead of a plain select', async () => {
+    const operations = buildFakeOperations('// old\nconst x = 1;\n');
+    const tool = createRequestCommentExceptionTool({ operations });
+    const { ctx, custom, select } = buildTuiCtx();
+    custom.mockResolvedValue('approve');
+
+    await tool.execute('call-1', SIMPLE_REQUEST, undefined, undefined, ctx);
+
+    expect(custom).toHaveBeenCalledTimes(1);
+    expect(select).not.toHaveBeenCalled();
+    expect(operations.writeFile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['deny', /denied/i],
+    ['cancel', /denied/i],
+    ['timeout', /didn't respond in time/i],
+  ])('maps a %s decision to the agent message without editing', async (decision, message) => {
+    const operations = buildFakeOperations('// old\n');
+    const tool = createRequestCommentExceptionTool({ operations });
+    const { ctx, custom } = buildTuiCtx();
+    custom.mockResolvedValue(decision);
+
+    const result = await tool.execute('call-1', SIMPLE_REQUEST, undefined, undefined, ctx);
+
+    expect(textOf(result.content)).toMatch(message);
+    expect(operations.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('asks for feedback without a timeout once the human chose to request changes', async () => {
+    const tool = createRequestCommentExceptionTool({
+      operations: buildFakeOperations('// old\n'),
+      timeoutSeconds: 30,
+    });
+    const { ctx, custom, input } = buildTuiCtx();
+    custom.mockResolvedValue('requestChanges');
+    input.mockResolvedValue('Trim it.');
+
+    const result = await tool.execute('call-1', SIMPLE_REQUEST, undefined, undefined, ctx);
+
+    expect(input).toHaveBeenCalledWith(expect.any(String));
+    expect(input.mock.calls[0]).toHaveLength(1);
+    expect(textOf(result.content)).toContain('Trim it.');
+  });
+
+  it('only starts the configured countdown once the dialog is focused', async () => {
+    vi.useFakeTimers();
+    const tool = createRequestCommentExceptionTool({
+      operations: buildFakeOperations('// old\n'),
+      timeoutSeconds: 30,
+    });
+    const { ctx, custom } = buildTuiCtx();
+    let component: Awaited<ReturnType<DialogFactory>> | undefined;
+    custom.mockImplementation(
+      (factory: DialogFactory) =>
+        new Promise((resolve) => {
+          void Promise.resolve(
+            factory(
+              { requestRender: vi.fn(), terminal: { rows: 40 } } as never,
+              { fg: (_color: string, text: string) => text, bold: (text: string) => text } as never,
+              { matches: () => false } as never,
+              resolve,
+            ),
+          ).then((created) => {
+            component = created;
+          });
+        }),
+    );
+    let settled = false;
+
+    const pending = tool
+      .execute('call-1', SIMPLE_REQUEST, undefined, undefined, ctx)
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(component).toBeDefined();
+    expect(settled).toBe(false);
+
+    Object.assign(component ?? {}, { focused: true });
+    await vi.advanceTimersByTimeAsync(31_000);
+    const result = await pending;
+    vi.useRealTimers();
+
+    expect(textOf(result.content)).toMatch(/didn't respond in time/i);
   });
 });

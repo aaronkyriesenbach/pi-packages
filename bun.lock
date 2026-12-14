@@ -20,19 +20,21 @@
     },
     "packages/pi-clean-comments": {
       "name": "@aaronkyriesenbach/pi-clean-comments",
-      "version": "0.8.0",
+      "version": "0.11.0",
       "devDependencies": {
         "@earendil-works/pi-coding-agent": "^0.80.10",
+        "@earendil-works/pi-tui": "^0.80.10",
         "typebox": "^1.1.38",
       },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
+        "@earendil-works/pi-tui": "*",
         "typebox": "*",
       },
     },
     "packages/pi-package-manager": {
       "name": "@aaronkyriesenbach/pi-package-manager",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "devDependencies": {
         "@earendil-works/pi-ai": "^0.80.10",
         "@earendil-works/pi-coding-agent": "^0.80.10",
@@ -48,7 +50,7 @@
     },
     "packages/pi-substitute-commands": {
       "name": "@aaronkyriesenbach/pi-substitute-commands",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "dependencies": {
         "unbash": "^4.0.0",
       },

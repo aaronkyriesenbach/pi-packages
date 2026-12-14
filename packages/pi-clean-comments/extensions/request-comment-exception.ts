@@ -11,6 +11,15 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { Type, type Static } from 'typebox';
 
+import {
+  CommentExceptionDialog,
+  COMMENT_EXCEPTION_OPTIONS,
+  REQUEST_COMMENT_EXCEPTION_CHOICES,
+  type CommentExceptionDecision,
+} from './comment-exception-dialog.js';
+
+export { REQUEST_COMMENT_EXCEPTION_CHOICES };
+
 // Live-only bypass-request tool; see ADR 0003 — never persisted, registered
 // only by session_start (index.ts) when allowAgentBypassRequest + hasUI hold.
 
@@ -36,19 +45,7 @@ export const requestCommentExceptionSchema = Type.Object({
 
 export type RequestCommentExceptionInput = Static<typeof requestCommentExceptionSchema>;
 
-export const REQUEST_COMMENT_EXCEPTION_CHOICES = {
-  approve: 'Approve — let the comment land as written',
-  deny: 'Deny — reject the request',
-  requestChanges: 'Request changes — send feedback back to the agent',
-} as const;
-
-const {
-  approve: APPROVE,
-  deny: DENY,
-  requestChanges: REQUEST_CHANGES,
-} = REQUEST_COMMENT_EXCEPTION_CHOICES;
-
-const CHOICES = [APPROVE, DENY, REQUEST_CHANGES];
+const CHOICES = COMMENT_EXCEPTION_OPTIONS.map((option) => option.label);
 
 function formatEditForReview(
   edit: RequestCommentExceptionInput['edits'][number],
@@ -74,6 +71,38 @@ function buildPromptTitle(input: RequestCommentExceptionInput): string {
   ].join('\n');
 }
 
+async function promptForDecision(
+  ctx: ExtensionContext,
+  params: RequestCommentExceptionInput,
+  timeoutSeconds: number | undefined,
+): Promise<CommentExceptionDecision> {
+  if (ctx.mode === 'tui') {
+    return ctx.ui.custom<CommentExceptionDecision>(
+      (tui, theme, keybindings, done) =>
+        new CommentExceptionDialog({
+          request: params,
+          timeoutSeconds,
+          tui,
+          theme,
+          keybindings,
+          done,
+        }),
+    );
+  }
+
+  const timeoutMs = timeoutSeconds ? timeoutSeconds * 1000 : undefined;
+  const startedAt = Date.now();
+  const choice = await ctx.ui.select(
+    buildPromptTitle(params),
+    CHOICES,
+    timeoutMs === undefined ? undefined : { timeout: timeoutMs },
+  );
+  const selected = COMMENT_EXCEPTION_OPTIONS.find((option) => option.label === choice);
+  if (selected) return selected.decision;
+  const timedOut = timeoutMs !== undefined && Date.now() - startedAt >= timeoutMs;
+  return timedOut ? 'timeout' : 'cancel';
+}
+
 export interface RequestCommentExceptionToolOptions {
   operations?: EditOperations;
   timeoutSeconds?: number;
@@ -93,6 +122,7 @@ export function createRequestCommentExceptionTool(
       'If denied or asked for changes, shorten the comment or revise it instead of repeating the same request.',
     ],
     parameters: requestCommentExceptionSchema,
+    executionMode: 'sequential',
 
     async execute(
       toolCallId: string,
@@ -105,16 +135,9 @@ export function createRequestCommentExceptionTool(
         throw new Error('request_comment_exception requires a non-empty reason.');
       }
 
-      const timeoutMs = options.timeoutSeconds ? options.timeoutSeconds * 1000 : undefined;
-      const dialogOptions = timeoutMs === undefined ? undefined : { timeout: timeoutMs };
-      const startedAt = Date.now();
-      const decision = await ctx.ui.select(buildPromptTitle(params), CHOICES, dialogOptions);
+      const decision = await promptForDecision(ctx, params, options.timeoutSeconds);
 
-      if (
-        decision === undefined &&
-        timeoutMs !== undefined &&
-        Date.now() - startedAt >= timeoutMs
-      ) {
+      if (decision === 'timeout') {
         return {
           content: [
             {
@@ -126,7 +149,7 @@ export function createRequestCommentExceptionTool(
         };
       }
 
-      if (decision === APPROVE) {
+      if (decision === 'approve') {
         const editToolDefinition = createEditToolDefinition(
           ctx.cwd,
           options.operations ? { operations: options.operations } : undefined,
@@ -140,12 +163,8 @@ export function createRequestCommentExceptionTool(
         );
       }
 
-      if (decision === REQUEST_CHANGES) {
-        const feedback = await ctx.ui.input(
-          'What should change before this comment can land?',
-          undefined,
-          dialogOptions,
-        );
+      if (decision === 'requestChanges') {
+        const feedback = await ctx.ui.input('What should change before this comment can land?');
         const trimmedFeedback = feedback?.trim();
         return {
           content: [

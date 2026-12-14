@@ -91,13 +91,13 @@ hardcoded defaults. Project values win over user values on a per-key basis.
 }
 ```
 
-| Key                           | Default   | Meaning                                                                                                                                                       |
-| ----------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enforcement`                 | `"nudge"` | `"nudge"` only reminds; `"gate"` also strips any comment block over `threshold` before it lands.                                                              |
-| `threshold`                   | `2`       | Max lines a comment block may reach under `gate` before it's stripped; `0` strips every comment. Independent of nudge's severity tiers.                       |
-| `allowAgentBypassRequest`     | `false`   | Under `gate`, whether the strip note tells the agent it can ask a human to reinstate a stripped block.                                                        |
-| `bashFileWrites`              | `"block"` | `"block"` rejects `bash` calls that write a source file via a heredoc or an inline script; `"off"` lets them through. Independent of `enforcement`.           |
-| `bypassRequestTimeoutSeconds` | `300`     | How long `request_comment_exception` waits for the human before telling the agent to proceed without the comment (and flag it at the end); `0` waits forever. |
+| Key                           | Default   | Meaning                                                                                                                                                                                                                                                     |
+| ----------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enforcement`                 | `"nudge"` | `"nudge"` only reminds; `"gate"` also strips any comment block over `threshold` before it lands.                                                                                                                                                            |
+| `threshold`                   | `2`       | Max lines a comment block may reach under `gate` before it's stripped; `0` strips every comment. Independent of nudge's severity tiers.                                                                                                                     |
+| `allowAgentBypassRequest`     | `false`   | Under `gate`, whether the strip note tells the agent it can ask a human to reinstate a stripped block.                                                                                                                                                      |
+| `bashFileWrites`              | `"block"` | `"block"` rejects `bash` calls that write a source file via a heredoc or an inline script; `"off"` lets them through. Independent of `enforcement`.                                                                                                         |
+| `bypassRequestTimeoutSeconds` | `300`     | How long `request_comment_exception` waits for the human before telling the agent to proceed without the comment (and flag it at the end); `0` waits forever. Counted per request, only while its dialog is on screen, and cancelled by the first keypress. |
 
 Project config overrides user config on a per-key basis; keys missing from
 both fall back to the defaults above.
@@ -153,7 +153,16 @@ file path, and the reason to the human as a three-way choice:
 - **Deny** — the tool returns a result telling the agent the request was
   denied; nothing is applied.
 - **Request changes** — the human's feedback text is collected and
-  returned to the agent, which can revise and call the tool again.
+  returned to the agent, which can revise and call the tool again. The
+  feedback prompt has no timeout.
+
+In the TUI the dialog caps its height at about 80% of the terminal. The
+choices stay pinned at the bottom while the reason and edits scroll
+(`PgUp`/`PgDn`, `Ctrl-u`/`Ctrl-d`, `Home`/`End`; `↑`/`↓` still move the
+selection). Requests run one at a time, in the order the agent made them.
+The timeout starts when a request's dialog is focused, pauses while another
+dialog covers it, and stops for good on the first keypress. Outside the TUI
+(RPC mode) the request falls back to a plain select prompt.
 
 Every request is resolved synchronously, in the moment — nothing about
 it (approved, denied, or attempted) is ever persisted to disk. When no UI
