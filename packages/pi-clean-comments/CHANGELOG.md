@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/aaronkyriesenbach/pi-packages/compare/pi-clean-comments-v0.11.0...pi-clean-comments-v0.12.0) (2026-12-14)
+
+
+### Features
+
+* better long/multiple comment handling ([d0d777c](https://github.com/aaronkyriesenbach/pi-packages/commit/d0d777cea0f37dae5385b5047d5d81b0266e2c72))
+
 ## [0.11.0](https://github.com/aaronkyriesenbach/pi-packages/compare/pi-clean-comments-v0.10.0...pi-clean-comments-v0.11.0) (2026-11-23)
 
 
